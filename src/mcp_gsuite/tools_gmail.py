@@ -211,6 +211,10 @@ class CreateDraftToolHandler(toolhandler.ToolHandler):
                             "type": "string"
                         },
                         "description": "Optional list of email addresses to CC"
+                    },
+                    "html": {
+                        "type": "boolean",
+                        "description": "Force HTML+RTL mode. If omitted, auto-detects Hebrew/Arabic in body and switches to HTML with dir=\"rtl\" wrapping automatically. Pass false to force plain text."
                     }
                 },
                 "required": ["to", "subject", "body", toolhandler.USER_ID_ARG]
@@ -230,7 +234,8 @@ class CreateDraftToolHandler(toolhandler.ToolHandler):
             to=args["to"],
             subject=args["subject"],
             body=args["body"],
-            cc=args.get("cc")
+            cc=args.get("cc"),
+            html=args.get("html")
         )
 
         if draft is None:
@@ -320,6 +325,10 @@ class ReplyEmailToolHandler(toolhandler.ToolHandler):
                             "type": "string"
                         },
                         "description": "Optional list of email addresses to CC on the reply"
+                    },
+                    "html": {
+                        "type": "boolean",
+                        "description": "Force HTML+RTL mode. If omitted, auto-detects Hebrew/Arabic in reply_body and switches to HTML with dir=\"rtl\" wrapping automatically. Pass false to force plain text."
                     }
                 },
                 "required": ["original_message_id", "reply_body", toolhandler.USER_ID_ARG]
@@ -350,7 +359,8 @@ class ReplyEmailToolHandler(toolhandler.ToolHandler):
             original_message=original_message,
             reply_body=args.get("reply_body", ""),
             send=args.get("send", False),
-            cc=args.get("cc")
+            cc=args.get("cc"),
+            html=args.get("html")
         )
 
         if result is None:

@@ -1,10 +1,54 @@
-from googleapiclient.discovery import build 
+from googleapiclient.discovery import build
 from . import gauth
 import logging
 import base64
 import traceback
+import html as html_lib
+import re
 from email.mime.text import MIMEText
 from typing import Tuple
+
+
+_HEBREW_RE = re.compile(r"[\u0590-\u05FF\uFB1D-\uFB4F]")
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def _has_rtl(text: str) -> bool:
+    if not text:
+        return False
+    return bool(_HEBREW_RE.search(text) or _ARABIC_RE.search(text))
+
+
+def _plain_to_rtl_html(body: str) -> str:
+    """Wrap a plain-text body in RTL-safe HTML for Gmail.
+    Escapes HTML, auto-links bare URLs, wraps each paragraph in <p dir="rtl">."""
+    escaped = html_lib.escape(body)
+    escaped = re.sub(
+        r'(https?://[^\s<]+)',
+        r'<a href="\1" style="color:#1a73e8;">\1</a>',
+        escaped,
+    )
+    paragraphs = escaped.split("\n\n")
+    rendered = "".join(
+        f'<p dir="rtl" style="margin:0 0 1em 0; text-align:right;">'
+        f'{p.replace(chr(10), "<br>")}</p>'
+        for p in paragraphs if p.strip()
+    )
+    return (
+        '<div dir="rtl" lang="he" '
+        'style="direction:rtl; text-align:right; '
+        'font-family:Arial,Helvetica,sans-serif; font-size:14px;">'
+        f'{rendered}</div>'
+    )
+
+
+def _build_mime(body: str, html: bool | None = None) -> MIMEText:
+    """Build a MIMEText, auto-switching to HTML+RTL when body contains Hebrew/Arabic
+    unless caller explicitly sets html=True/False."""
+    use_html = html if html is not None else _has_rtl(body)
+    if use_html:
+        return MIMEText(_plain_to_rtl_html(body), "html", "utf-8")
+    return MIMEText(body, "plain", "utf-8")
 
 
 class GmailService():
@@ -230,38 +274,31 @@ class GmailService():
             logging.error(traceback.format_exc())
             return None, {}
         
-    def create_draft(self, to: str, subject: str, body: str, cc: list[str] | None = None) -> dict | None:
+    def create_draft(self, to: str, subject: str, body: str, cc: list[str] | None = None, html: bool | None = None) -> dict | None:
         """
         Create a draft email message.
-        
+
         Args:
             to (str): Email address of the recipient
             subject (str): Subject line of the email
             body (str): Body content of the email
             cc (list[str], optional): List of email addresses to CC
-            
+            html (bool, optional): Force HTML+RTL mode. If None (default), auto-detects
+                Hebrew/Arabic and switches to HTML with dir="rtl" wrapping automatically.
+
         Returns:
             dict: Draft message data including the draft ID if successful
             None: If creation fails
         """
         try:
-            # Create message body
-            message = {
-                'to': to,
-                'subject': subject,
-                'text': body,
-            }
-            if cc:
-                message['cc'] = ','.join(cc)
-                
-            # Create the message in MIME format
-            mime_message = MIMEText(body, _charset='utf-8')
+            mime_message = _build_mime(body, html=html)
             mime_message['to'] = to
             mime_message['subject'] = subject
             if cc:
                 mime_message['cc'] = ','.join(cc)
-                
-            # Encode the message
+            if _has_rtl(body) or html:
+                mime_message['Content-Language'] = 'he'
+
             raw_message = base64.urlsafe_b64encode(mime_message.as_bytes()).decode('utf-8')
             
             # Create the draft
@@ -303,16 +340,18 @@ class GmailService():
             logging.error(traceback.format_exc())
             return False
         
-    def create_reply(self, original_message: dict, reply_body: str, send: bool = False, cc: list[str] | None = None) -> dict | None:
+    def create_reply(self, original_message: dict, reply_body: str, send: bool = False, cc: list[str] | None = None, html: bool | None = None) -> dict | None:
         """
         Create a reply to an email message and either send it or save as draft.
-        
+
         Args:
             original_message (dict): The original message data (as returned by get_email_by_id)
             reply_body (str): Body content of the reply
             send (bool): If True, sends the reply immediately. If False, saves as draft.
             cc (list[str], optional): List of email addresses to CC
-            
+            html (bool, optional): Force HTML+RTL mode. If None (default), auto-detects
+                Hebrew/Arabic in reply_body and switches to HTML with dir="rtl" wrapping.
+
         Returns:
             dict: Sent message or draft data if successful
             None: If operation fails
@@ -321,17 +360,18 @@ class GmailService():
             to_address = original_message.get('from')
             if not to_address:
                 raise ValueError("Could not determine original sender's address")
-            
+
             subject = original_message.get('subject', '')
             if not subject.lower().startswith('re:'):
                 subject = f"Re: {subject}"
 
-
-            mime_message = MIMEText(reply_body, _charset='utf-8')
+            mime_message = _build_mime(reply_body, html=html)
             mime_message['to'] = to_address
             mime_message['subject'] = subject
             if cc:
                 mime_message['cc'] = ','.join(cc)
+            if _has_rtl(reply_body) or html:
+                mime_message['Content-Language'] = 'he'
 
             # Use the RFC2822 Message-ID header value (e.g. <abc@mail.gmail.com>),
             # NOT Gmail's internal message id. Gmail uses these headers for threading.
